@@ -1,10 +1,38 @@
-# Kat-Server v0.8.4
+# Kat-Server
 
-本版变更、默认值变化及测试边界以[发布说明](RELEASE_NOTES.md)为准。以下功能文档继承原服务端；命令及模块路径不改。
+[![Release](https://img.shields.io/github/v/release/shui1iao/Kat-Server?style=flat-square&color=2563eb)](https://github.com/shui1iao/Kat-Server/releases/latest)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20amd64-1e293b?style=flat-square&logo=linux&logoColor=white)](https://github.com/shui1iao/Kat-Server/releases/latest)
 
-# Kat
+**用 Go 编写的轻量级 Linux 服务端代理内核**——原生支持 **Shadowsocks (2017 / 2022)**、**AnyTLS**、**Trojan** 与 **SOCKS5**，提供有界资源管理、Linux `splice` / `recvmmsg` / GSO 零拷贝优化、配置热重载与本机命令行管理接口。
 
-Kat 是用 Go 编写的 Linux 纯正式入站+直连转发服务端代理内核，提供有界资源管理与 TCP/UDP 直连转发。当前版本 **0.8.4**，在 0.7.0 基础上修复 AnyTLS 旧会话授权撤销与 API/统计热重载原子性，并增加 AnyTLS 入站自定义 padding 方案；既有功能、默认值和正式协议范围不变。命令名为 `kat`，模块名为 `github.com/shui1iao/Kat`。本项目不提供图形客户端、TUN 或公网管理接口；本机管理接口只监听 Unix socket 或回环地址。升级变化及限制见 [发布说明](RELEASE_NOTES.md)。
+[快速部署](#快速部署) · [入站协议范围](#入站协议范围) · [构建与使用](#构建与使用) · [发布说明](RELEASE_NOTES.md)
+
+## 快速部署
+
+### 方式一：使用 Kat-Manager 一键管理（推荐）
+
+Linux amd64 + systemd 环境可直接使用 [**Kat-Manager**](https://github.com/shui1iao/Kat-Manager) 完成多协议安装、配置、启停与内核升级。
+
+### 方式二：手动下载预编译静态二进制
+
+从 [**Releases**](https://github.com/shui1iao/Kat-Server/releases/latest) 下载 `kat-*-linux-amd64` 及对应 `.sha256` 校验文件后校验并运行：
+
+```sh
+sha256sum -c kat-*-linux-amd64.sha256
+chmod +x kat-*-linux-amd64
+./kat-*-linux-amd64 version
+```
+
+> 本仓库的 `windows-core-*` Release 为 [**Kat-Client**](https://github.com/shui1iao/Kat-Client) 桌面客户端的独立内核更新包；Linux 服务端请使用最新 `v0.x.x` Release。本项目不提供图形客户端、TUN 或公网管理接口，本机管理接口仅监听 Unix Socket 或回环地址。
+
+## Kat 生态组件
+
+| 项目 | 角色 | 仓库 |
+| --- | --- | --- |
+| **Kat-Server** | Linux 服务端代理内核（本仓库） | [shui1iao/Kat-Server](https://github.com/shui1iao/Kat-Server) |
+| **Kat-Manager** | Linux 服务端一键安装与管理脚本 | [shui1iao/Kat-Manager](https://github.com/shui1iao/Kat-Manager) |
+| **Kat-Client** | Windows 桌面客户端 | [shui1iao/Kat-Client](https://github.com/shui1iao/Kat-Client) |
 
 ## 入站协议范围
 
