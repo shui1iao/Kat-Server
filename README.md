@@ -10,9 +10,21 @@
 
 ## 快速部署
 
-### 方式一：使用 Kat-Manager 一键管理（推荐）
+### 方式一：`kat manage` 内置安装与管理（推荐）
 
-Linux amd64 + systemd 环境可直接使用 [**Kat-Manager**](https://github.com/shui1iao/Kat-Manager) 完成多协议安装、配置、启停与内核升级。
+**0.9.0 起，管理功能直接内置在 kat 中，不再需要 python3、openssl 或 Python helper。** 支持 Linux amd64 + systemd，需要 root。一份 kat 即可安装、查看节点、修改、启停、卸载、更新和迁移旧布局；同一种协议也可以安装多个入站。
+
+先从可信来源取得 kat 和对应 `.sha256`（未发布的版本请使用下文的本地构建），校验后首次安装，例如：
+
+```sh
+sha256sum -c kat-0.9.0-linux-amd64.sha256
+chmod +x kat-0.9.0-linux-amd64
+sudo ./kat-0.9.0-linux-amd64 manage install ss \
+  --sha256 "$(sha256sum kat-0.9.0-linux-amd64 | cut -d' ' -f1)" --yes
+sudo kat manage                         # 交互菜单，提示和凭据输入都读 /dev/tty
+```
+
+首次自安装会核对当前可执行文件的摘要，再原子安装到 `/usr/local/bin/kat`（root、0755），写内核记录；已有不同摘要内核时拒绝覆盖，必须使用 `kat manage update`。已有 Python Manager v0.2.0 布局可直接接管，无需迁移。`Kat-Manager` 仓库只负责可选的下载包装入口，实际管理由 `kat manage` 完成。
 
 ### 方式二：手动下载预编译静态二进制
 
@@ -31,8 +43,70 @@ chmod +x kat-*-linux-amd64
 | 项目 | 角色 | 仓库 |
 | --- | --- | --- |
 | **Kat-Server** | Linux 服务端代理内核（本仓库） | [shui1iao/Kat-Server](https://github.com/shui1iao/Kat-Server) |
-| **Kat-Manager** | Linux 服务端一键安装与管理脚本 | [shui1iao/Kat-Manager](https://github.com/shui1iao/Kat-Manager) |
+| **Kat-Manager** | 下载 kat 并透传到 `kat manage` 的可选包装入口 | [shui1iao/Kat-Manager](https://github.com/shui1iao/Kat-Manager) |
 | **Kat-Client** | Windows 桌面客户端 | [shui1iao/Kat-Client](https://github.com/shui1iao/Kat-Client) |
+
+## 内置管理：`kat manage`
+
+```sh
+kat manage install anytls --port 53588 --yes       # anytls
+kat manage install anytls --port 53589 --yes       # anytls-2
+kat manage install trojan --name trojan-taipei --port 40443 --yes
+kat manage modify anytls --name anytls-2 --port 53590 --yes
+kat manage view                                   # 全部节点，含凭据
+kat manage view anytls --name anytls-2 --host 203.0.113.10
+kat manage config ss                              # view 别名
+kat manage status
+kat manage logs --lines 100                       # --follow 实时跟随
+kat manage start                                 # stop / restart 同理，影响整个服务
+kat manage uninstall anytls --name anytls-2 --purge --yes
+kat manage update --version 0.9.0 --yes
+kat manage update --binary /tmp/kat-new --sha256 <已核对的摘要> --yes
+kat manage migrate --dry-run
+kat manage migrate --yes
+kat manage capabilities
+kat manage help
+```
+
+### 统一布局与多个同协议入站
+
+| 路径 | 契约 |
+| --- | --- |
+| `/usr/local/bin/kat` | 共享内核，root、0755 |
+| `/etc/kat/config.json` | 全部命名入站和进程级顶层块，0600；`/etc/kat` 必须 0700 |
+| `/etc/systemd/system/kat.service` | 唯一受管单元，`ExecStart=/usr/local/bin/kat run /etc/kat/config.json` |
+| `/etc/kat/anytls/`、`/etc/kat/trojan/` | 证书树，目录 0700、cert 0644、key 0600；原 kind 名使用原固定路径，附加节点使用 `sha256(name)` 子目录，材料互不覆盖 |
+| `/var/lib/kat-manager/kernel.json` | 沿用 `{version, sha256, source}` 内核记录（状态目录 0700） |
+| `/run/lock/kat-manager.lock` | 所有修改共用 flock 锁 |
+
+每种协议首次默认命名为 `ss` / `anytls` / `trojan` / `socks5`；已经存在该协议时，自动选择未占用的 `<kind>-2`、`<kind>-3`……。可以显式 `--name NAME`，但不能重名。管理器新建的名字必须匹配 **`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`**，保证与 GUKO 和单元注释格式兼容；内核自身较宽的名字规则不变。
+
+同协议有多个入站时，命令行 `modify` / `uninstall` / `view` 必须用 `--name` 选择，否则报错列出候选；交互菜单会列出入站供选择。不带协议的 `view` 仍导出全部入站。迁移来的 `anytls-taipei101` 等附加名字，只要身份形状受支持并有完整 TLS 标记，也可修改/卸载，不再统一只读。多身份、复杂 TLS/无法确定策略等不支持形状保留只读；已有名称不符合受管名字规则的入站原样保留，并标明「名称不受管理支持，只读」，不能 modify/uninstall。
+
+install 只追加、modify 只修改选中入站，保留其它入站和顶层块的 JSON 值。新装 `limits` 为 `{"tcp_idle":"5m","udp_idle":"5m"}`（连续空闲回收，不是总连接时长）。操作顺序为完整内核 check、原子写入、同步 `kat reload`；失败恢复配置、标记和更换的证书，再次 reload，**不靠重启兜底**。服务已停止时修改不能 reload，会回退并报错，请先 start。端口检查覆盖所有配置入站和 `/proc/net/{tcp,tcp6}`，SS 还检查 UDP；默认在 10000–65535 中选择空闲端口。
+
+只有全部入站（含只读附加入站）都被删除，才停止/禁用并删除 unit 和 config.json。uninstall 默认保留证书和内核；交互时询问是否清理，`--purge` 明确清理有安装摘要、未变化、未被其它入站引用的固定材料；不递归删除未知文件，无法核实的旧 `kat.rollback` 保留。
+
+### 凭据、证书与机器接口
+
+- `--port N` / `--listen IP:PORT` 二选一，IPv6 写 `[::]:PORT`；`--method` 只用于 SS，支持上文六种方法，修改方法必须同时提供新凭据。
+- `--credential-file F` 精确读取私有普通文件（root 所有，不能含末尾换行/控制字符）；默认密码学安全随机生成。SOCKS5 强制用户名和密码各 1–255 字节，`--username` 可指定用户名。**SOCKS5 的认证与流量都是明文**。
+- AnyTLS 默认内存随机证书，单元标记 `random-insecure`；自备证书必须同时给 `--cert F --key F --tls-policy legacy-insecure --ack-certificate-change`。modify 切回随机模式需 `--tls-policy random-insecure --ack-certificate-change`，旧材料保留。两种模式的节点输出均跳过证书校验，不能提供可验证的长期服务端身份。
+- Trojan 默认生成有效期十年的 P-256 自签证书（`self-signed`），也可 `--cert F --key F [--sni 域名]`。CA 证书标记 `supplied`，SNI 取参数或证书域名，必须被证书覆盖，客户端校验证书；自签证书不接受 SNI。更换证书/SNI用 modify；被其它入站引用的材料拒绝覆盖。
+- `view` / `config` 显式把凭据和 Surge、Mihomo、URI 写到 **stdout**；非终端 install/modify 不自动输出明文凭据，错误不包含凭据。Surge 特殊值引用并转义双引号/反斜杠；Mihomo 为单行 JSON（合法 YAML）；URI 用户信息按 RFC3986 百分号编码（含 `/ @ : # %` 和空格），IPv6 使用方括号。复杂 TLS 不猜验证策略，不输出错误的 insecure 链接。
+- 可打开 `/dev/tty` 且未传 `--yes` 才交互，所有提示读 tty（包括包装脚本 stdin 为 `/dev/null` 的情况）。无 tty 或 `--yes` 时绝不等待输入；缺少必需确认参数直接非 0。成功返回 0，失败非 0。
+- `capabilities` 输出一行 JSON：`manage_api:1`、版本、布局、协议、动作和 `install_flags`（含 `--name`、`--sha256`、`--yes`）；供 GUKO 先探测再调用。它不要求 root，不读取本机配置，也不输出其它内容。
+- 包装入口可在验证下载件后设置 `KAT_MANAGE_SOURCE_SHA256`：临时 kat 会独立重算自身摘要，和显式 `--sha256` 同时存在时必须一致；安装时用作来源 pin。直接首次命令行自安装须给 `--sha256`，交互菜单会显示自身摘要并请求确认。
+
+### 更新、接管与迁移安全
+
+Python Manager v0.2.0 写出的统一布局不需要迁移，原单元正文、`KatManagerSHA256`、按名字的 TLS/SNI/Adopted 和 `Kat-Cert-Files-SHA256` 注释、权限及内核记录继续使用。受管路径检查属主、权限、可信父目录和符号链接；秘密输入检查打开的文件对象，拒绝替换竞态。现代 TLS 的 Certbot live/archive 链接需同时通过原路径、解析目标的父目录和私钥权限检查。systemd 同时核验单元来源、FragmentPath、DropInPaths 和 NeedDaemonReload；不接管手写单元。
+
+`update` 从 `shui1iao/Kat-Server` Release 下载 `kat-<版本>-linux-amd64` 与同源 `.sha256`，严格核对文件名/摘要/报告版本；`--sha256` 可另外带外 pin。也支持 `--binary FILE --sha256 HEX`。候选通过新旧内核完整配置检查后，原子替换内核、刷新记录和单元摘要，只重启正在运行的 `kat.service` 一次；启动必须稳定 active 且 PID 不变，失败自动恢复旧二进制、原单元/记录字节和服务状态。停止的服务不自动启动。新布局不能降到 0.8.4 以下。
+
+旧「一协议一个 `kat-<name>.service`」布局仍只读，修改类命令提示先 migrate。迁移会严格校验全部候选单元/配置、名字、摘要和 TLS 标记；`limits` 按字段取并集，同字段显式值不同或其它顶层块不同均整体拒绝，不猜优先级。`--dry-run` 只输出打码预览、零写入。实际迁移先备份至 `/var/lib/kat-manager/migrate-backup-<UTC>/`（0700，文件0600），再建立统一布局、停止旧单元、启动新服务，确认新 PID 的全部 TCP 与 SS UDP 监听后才删除旧 unit/JSON；失败完整恢复原文件和 enabled/active 状态，备份保留。无法停用新服务或恢复不完整会明确报错，不假称成功。
+
+`--offline --root DIR` 仅用于可信且已存在的非 `/` 隔离目录，**不是 dry-run**，不操作宿主服务或 journal，不能作为真实运行证明。测试 systemctl/journalctl 替身和故障注入只在隔离 root 中生效。可配置的镜像环境变量为 `KAT_RELEASE_BASE_URL`、`KAT_RELEASE_LATEST_URL` 和 `KAT_PUBLIC_IP_URL`，仍须完整校验。
 
 ## 入站协议范围
 
@@ -64,7 +138,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o kat 
 ./kat run examples/socks5.json
 ```
 
-`version` 输出 `kat 0.8.4`。`check` 严格检查 JSON、未知字段、凭据组合、限额及 TLS 证书/私钥配对（AnyTLS 入站省略 `tls` 时，`check` 同样会在内存中生成一张随机证书，与之后 `run` 使用的不是同一张），但不建立监听、不联网。`run` 启动服务；收到 SIGINT/SIGTERM 后停止接入，在 `drain_timeout` 内等待，超时取消并回收。
+`version` 输出 `kat 0.9.0`。`check` 严格检查 JSON、未知字段、凭据组合、限额及 TLS 证书/私钥配对（AnyTLS 入站省略 `tls` 时，`check` 同样会在内存中生成一张随机证书，与之后 `run` 使用的不是同一张），但不建立监听、不联网。`run` 启动服务；收到 SIGINT/SIGTERM 后停止接入，在 `drain_timeout` 内等待，超时取消并回收。
 
 0.7.0 起另有管理子命令，用于查看和操作正在运行的实例，详见下文“日志、流量统计与管理接口”：
 
@@ -80,13 +154,7 @@ kat log level [debug|info|warn|error]  # 查看或切换日志级别
 
 首次构建需要准备 `go.mod`/`go.sum` 指定的依赖；依赖齐全后可以使用 `GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly` 离线构建。源码未内置全部依赖缓存。
 
-[v0.8.4 Release](https://github.com/shui1iao/Kat-Server/releases/tag/v0.8.4) 提供 [kat-0.8.4-linux-amd64](https://github.com/shui1iao/Kat-Server/releases/download/v0.8.4/kat-0.8.4-linux-amd64)、对应 [.sha256](https://github.com/shui1iao/Kat-Server/releases/download/v0.8.4/kat-0.8.4-linux-amd64.sha256) 及 [kat-0.8.4-third-party-licenses.txt](https://github.com/shui1iao/Kat-Server/releases/download/v0.8.4/kat-0.8.4-third-party-licenses.txt) 许可附件。可先校验，再改为便于调用的名称：
-
-```sh
-sha256sum -c kat-0.8.4-linux-amd64.sha256
-chmod +x kat-0.8.4-linux-amd64
-./kat-0.8.4-linux-amd64 version
-```
+发布件命名为 `kat-<版本>-linux-amd64`、对应 `.sha256` 及 `kat-<版本>-third-party-licenses.txt` 许可附件。同源摘要用于检查文件一致性，不等于发布者签名。本文描述代码版本 0.9.0，不表示该版本已经上传 Release。
 
 ## 配置与示例
 
@@ -259,8 +327,8 @@ Kat 自有的 HTTP/JSON 接口（不兼容 Clash API，也不提供 Prometheus �
 
 **找到要管理的实例：**
 
-- `kat stats -c /etc/kat/ss.json`：按配置文件找实例。配置里写了 `api.socket` 就用它，否则用该配置的默认 socket 路径。
-- `kat stats --socket /run/kat/ss.sock`：直接指定 socket。
+- `kat stats -c /etc/kat/config.json`：按共享配置文件找实例。配置里写了 `api.socket` 就用它，否则用该配置的默认 socket 路径。
+- `kat stats --socket /run/kat/config.sock`：直接指定共享实例 socket。
 - 两者都不写时，在默认目录里查找：只有一个实例时直接使用；有多个实例时报错并列出它们，请用 `-c` 或 `--socket` 指定。
 
 ### 默认路径
@@ -273,7 +341,7 @@ Kat 自有的 HTTP/JSON 接口（不兼容 Clash API，也不提供 Prometheus �
 | Linux，普通用户 | `$XDG_RUNTIME_DIR/kat/<实例名>.sock`（未设置时 `/tmp/kat-<uid>/`） | `$XDG_STATE_HOME/kat/<实例名>.stats.json`（未设置时 `~/.local/state/kat/`） |
 | Windows | `%ProgramData%\Kat\<实例名>.sock` | `%ProgramData%\Kat\<实例名>.stats.json` |
 
-例如 `kat run /etc/kat/ss.json` 与 `kat run /etc/kat/anytls.json` 分别使用 `/run/kat/ss.sock`、`/var/lib/kat/ss.stats.json` 和 `/run/kat/anytls.sock`、`/var/lib/kat/anytls.stats.json`。目录不存在时自动创建（权限 0700）。
+`kat manage` 的统一布局只运行 `kat run /etc/kat/config.json`，所有协议/命名入站共用 `/run/kat/config.sock` 和 `/var/lib/kat/config.stats.json`，不是一协议一个配置文件或进程。目录不存在时自动创建（权限 0700）。手工运行的独立实例仍可使用其它配置文件名。
 
 - 不同目录下的同名配置文件（例如两个 `config.json`）会得到相同的默认路径，后启动的实例会告警并失去管理接口和持久化；这种情况请改用不同文件名，或显式填写 `api.socket` 和 `stats.file`。
 - systemd 单元如果启用了 `ProtectSystem=strict`、`ReadOnlyPaths` 等沙箱设置，需要让 `/run/kat` 和 `/var/lib/kat` 可写（例如 `RuntimeDirectory=kat`、`StateDirectory=kat`，并设置 `RuntimeDirectoryPreserve=yes` 或为每个实例使用独立子目录，避免一个实例停止时删除共享目录），或者在配置中指定可写路径。未设置这些沙箱选项的 root 服务无需改动。路径不可写时只告警，转发不受影响。
@@ -390,4 +458,4 @@ UDP 分片重组默认开启：每关联缓存载荷最多 65535 字节，全局
 
 - Go 标准库与 `golang.org/x/crypto`、`golang.org/x/net`、`golang.org/x/sys` 适用 BSD-3-Clause（附 PATENTS）。
 - `lukechampine.com/blake3` 与 `github.com/klauspost/cpuid/v2` 适用 MIT。
-- 原始许可与专利文本保留于 `third_party/licenses/` 及 [第三方说明](THIRD_PARTY_NOTICES.md)；随二进制分发的 `kat-0.8.4-third-party-licenses.txt` 附件汇总全部适用第三方许可原文。
+- 原始许可与专利文本保留于 `third_party/licenses/` 及 [第三方说明](THIRD_PARTY_NOTICES.md)；随二进制分发的 `kat-<版本>-third-party-licenses.txt` 附件汇总全部适用第三方许可原文。

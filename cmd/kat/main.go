@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shui1iao/Kat/internal/katmgr"
 	"github.com/shui1iao/Kat/internal/kernel"
 	"os"
 	"os/signal"
@@ -14,12 +15,13 @@ import (
 	"time"
 )
 
-const version = "0.8.4"
+const version = "0.9.0"
 
 const usage = `usage:
   kat check CONFIG.json
   kat run CONFIG.json
   kat version
+  kat manage [动作] [协议] [参数]
   kat stats [--json] [-c CONFIG.json | --socket PATH]
   kat stats reset [-c CONFIG.json | --socket PATH]
   kat conns [--json] [-c CONFIG.json | --socket PATH]
@@ -41,6 +43,11 @@ func execute(args []string) error {
 	}
 	if len(args) >= 1 {
 		switch args[0] {
+		case "manage":
+			if e := katmgr.Run(args[1:], version, os.Stdout, os.Stderr); e != nil {
+				return cliError{e.Error()}
+			}
+			return nil
 		case "stats", "conns", "log", "reload", "bans":
 			return manage(args, os.Stdout)
 		}

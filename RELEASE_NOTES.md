@@ -1,3 +1,27 @@
+# Kat-Server v0.9.0
+
+Go 原生一体化安装管理与同协议多入站版本。管理入口为 `kat manage`，不再依赖 python3；代理协议和转发热路径保持不变。
+
+## 本版更新
+- **内置完整管理入口**（`internal/katmgr`）：
+  - 中文交互首页与协议/入站选择菜单，提示和秘密输入从 `/dev/tty` 读取；无 tty 或 `--yes` 不等待输入；
+  - 支持 install、modify、uninstall、view/config、status、logs、start/stop/restart、update、migrate 及 GUKO `capabilities` 单行 JSON 接口；
+  - 使用当前 kat 校验后原子自安装；包装脚本可通过 `KAT_MANAGE_SOURCE_SHA256` 传递来源摘要，kat 独立重算核对。换内核必须 update，下载/本地候选均校验，失败自动恢复旧二进制和运行状态。
+- **同协议多个命名入站**：
+  - 默认依次为 kind、kind-2、kind-3……，支持 `--name` 指定；同协议多候选时必须明确选择，交互菜单逐个列出；
+  - 迁移来的附加命名入站，只要形状与 TLS 标记完整也可修改/卸载；其它形状只读保全；
+  - 新建名字采用内核与 GUKO 可表达范围的交集 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`。既有不符合者标明「名称不受管理支持，只读」，内核名称校验不改。附加 TLS 节点在原协议证书目录下使用独立摘要子目录。
+- **兼容 Python Manager v0.2.0 磁盘契约**：
+  - 直接接管原 `kat.service`、`/etc/kat/config.json`、按入站命名的注释标记和内核记录，无需再迁移；
+  - 保留属主/权限、可信父目录、符号链接/TOCTOU、锁、systemd 单元来源/drop-in、端口冲突及凭据隐藏检查；Go 原生证书生成/配对/SNI 校验，无需 openssl；
+  - 修改通过完整内核 check、原子写入和同步 reload，失败恢复配置/标记/证书并再次 reload，不用重启兜底；旧布局迁移保留打码预览、严格合并、私有备份、全部监听核验和完整回滚；
+  - 更新启动检查额外确认稳定 active 与同一非零 MainPID，避免把 systemd 失败重启间的瞬态 active 当作成功。
+
+## 验证与边界
+- 移植 Python 的 40 项回归场景（Python 语法/helper pin 检查改为原生无 Python/openssl 执行依赖检查），补充多入站、名字只读规则、机器接口、自安装、更新/证书事务及失败回滚测试；全仓 `go test ./...` 和 `go vet ./...` 通过。
+- Hytron 一次性 systemd 容器验证：Python v0.2.0 布局接管与附加入站 PID 不变热改、无 Python 首次自安装与多 AnyTLS 增改删、Python v0.1.4 旧布局迁移与人为启动失败回滚、两份构建更新与坏候选自动退回；Go 操作前已移除 python3。另验证下载包装入口的 HTTP Release/同源摘要、来源环境变量及 stdin 为 `/dev/null` 的 tty 菜单首次 SS 安装。
+- 不新增依赖，不改 `internal/ss`、`internal/anytls`、`internal/udpmmsg`；不代表客户端全矩阵、长期运行或 ACME 实际签发测试。SOCKS5 仍是明文；AnyTLS 随机/legacy-insecure 和 Trojan 自签模式仍要求客户端跳过证书校验，请理解身份验证边界。
+
 # Kat-Server v0.8.4
 
 Linux 服务端稳定性加固、跨端模块字节级同源统一与边界防御正式发布版（配套 Kat-Client v0.2.38 / Windows Core v0.8.23 与 Kat-Manager v0.1.4）。
