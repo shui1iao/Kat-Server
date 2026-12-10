@@ -360,7 +360,6 @@ func (m *manager) uninstall() {
 	if purge {
 		files = m.certificateItems(item, e)
 	}
-	used := string(encode(data))
 	if len(a) > 0 {
 		m.apply(data, raw, "uninstall", nil, nil, nil)
 	} else {
@@ -379,13 +378,15 @@ func (m *manager) uninstall() {
 			atomicWrite(m.owned(servicePath), oldUnit, 0644)
 			atomicWrite(m.owned(configPath), oldConfig, 0600)
 			if !m.restore("kat.service", state, false) {
-				fail("卸载失败；恢复服务失败，请人工检查")
+				fail("卸载失败；回滚不完整，请人工检查上述实际服务状态")
 			}
 			fail("卸载失败；已恢复原状态")
 		}
 	}
 	for _, p := range files {
-		if !strings.Contains(used, m.shown(p)) {
+		if m.materialReferenced(data, "", m.shown(p)) {
+			fmt.Fprintln(m.out, "⚠ 材料仍被引用或无法确认引用身份，已保留："+m.shown(p))
+		} else {
 			must(os.Remove(p))
 		}
 	}

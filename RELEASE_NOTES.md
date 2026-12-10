@@ -15,11 +15,14 @@ Go 原生一体化安装管理与同协议多入站版本。管理入口为 `kat
   - 直接接管原 `kat.service`、`/etc/kat/config.json`、按入站命名的注释标记和内核记录，无需再迁移；
   - 保留属主/权限、可信父目录、符号链接/TOCTOU、锁、systemd 单元来源/drop-in、端口冲突及凭据隐藏检查；Go 原生证书生成/配对/SNI 校验，无需 openssl；
   - 修改通过完整内核 check、原子写入和同步 reload，失败恢复配置/标记/证书并再次 reload，不用重启兜底；旧布局迁移保留打码预览、严格合并、私有备份、全部监听核验和完整回滚；
-  - 更新启动检查额外确认稳定 active 与同一非零 MainPID，避免把 systemd 失败重启间的瞬态 active 当作成功。
+  - 更新启动检查额外确认稳定 active 与同一非零 MainPID，避免把 systemd 失败重启间的瞬态 active 当作成功；回滚检查每步 systemctl 结果并回读 enabled/active，不完整时如实报告期望与实际状态；
+  - 清理/覆盖证书按规范路径、解析目标和 dev/inode 核对所有 TLS 引用，包括只读证书列表；任何引用无法确认就保留材料。来源摘要只认证执行件，update/显式 binary 的候选摘要独立校验。
+- **旧布局升级顺序**：已装内核 ≥0.8.4 时先用临时 0.9.0 migrate，再 update；更旧的受支持旧布局须临时用 Python Manager v0.1.4 更新至 0.8.4 后再走上述流程，不能在旧布局下直接执行新的 manage update。README 列明依据与限制。
 
 ## 验证与边界
 - 移植 Python 的 40 项回归场景（Python 语法/helper pin 检查改为原生无 Python/openssl 执行依赖检查），补充多入站、名字只读规则、机器接口、自安装、更新/证书事务及失败回滚测试；全仓 `go test ./...` 和 `go vet ./...` 通过。
 - Hytron 一次性 systemd 容器验证：Python v0.2.0 布局接管与附加入站 PID 不变热改、无 Python 首次自安装与多 AnyTLS 增改删、Python v0.1.4 旧布局迁移与人为启动失败回滚、两份构建更新与坏候选自动退回；Go 操作前已移除 python3。另验证下载包装入口的 HTTP Release/同源摘要、来源环境变量及 stdin 为 `/dev/null` 的 tty 菜单首次 SS 安装。
+- 发布前审查修复补充了别名共享证书清理/覆盖、回滚命令失败与最终状态、来源/候选摘要独立、发布标题一致性及旧布局顺序回归；隔离容器实测 update 成功/失败、卸载共享材料保留、回滚不完整如实报告，并用真实 v0.8.3 完成旧 Python → 0.8.4 → 迁移 → 0.9.0 的桥接。
 - 不新增依赖，不改 `internal/ss`、`internal/anytls`、`internal/udpmmsg`；不代表客户端全矩阵、长期运行或 ACME 实际签发测试。SOCKS5 仍是明文；AnyTLS 随机/legacy-insecure 和 Trojan 自签模式仍要求客户端跳过证书校验，请理解身份验证边界。
 
 # Kat-Server v0.8.4

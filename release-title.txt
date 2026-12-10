@@ -1,1 +1,1 @@
-Kat-Server v0.8.4
+Kat-Server v0.9.0

@@ -235,10 +235,9 @@ func (m *manager) prepareTLS(k, n string, in obj, install bool, item *installati
 	m.checkPrivate("/etc/kat/" + k)
 	m.checkPrivate(target)
 	if item != nil {
-		for _, v := range array(item.Data["inbounds"]) {
-			other := object(v)
-			if other["name"] != n && strings.Contains(string(encode(other)), target+"/") {
-				fail("证书被其它入站引用，拒绝更换共享材料")
+		for _, f := range []string{"cert", "key"} {
+			if m.materialReferenced(item.Data, n, target+"/"+f+".pem") {
+				fail("证书被其它入站引用或无法确认引用身份，拒绝更换共享材料")
 			}
 		}
 	}

@@ -85,7 +85,7 @@ kat manage help
 
 install 只追加、modify 只修改选中入站，保留其它入站和顶层块的 JSON 值。新装 `limits` 为 `{"tcp_idle":"5m","udp_idle":"5m"}`（连续空闲回收，不是总连接时长）。操作顺序为完整内核 check、原子写入、同步 `kat reload`；失败恢复配置、标记和更换的证书，再次 reload，**不靠重启兜底**。服务已停止时修改不能 reload，会回退并报错，请先 start。端口检查覆盖所有配置入站和 `/proc/net/{tcp,tcp6}`，SS 还检查 UDP；默认在 10000–65535 中选择空闲端口。
 
-只有全部入站（含只读附加入站）都被删除，才停止/禁用并删除 unit 和 config.json。uninstall 默认保留证书和内核；交互时询问是否清理，`--purge` 明确清理有安装摘要、未变化、未被其它入站引用的固定材料；不递归删除未知文件，无法核实的旧 `kat.rollback` 保留。
+只有全部入站（含只读附加入站）都被删除，才停止/禁用并删除 unit 和 config.json。uninstall 默认保留证书和内核；交互时询问是否清理，`--purge` 明确清理有安装摘要、未变化、未被其它入站引用的固定材料；引用按规范路径、解析后的链接目标和 dev/inode 比较（包括只读 TLS 的证书列表），无法确认任何引用时保留材料；不递归删除未知文件，无法核实的旧 `kat.rollback` 保留。
 
 ### 凭据、证书与机器接口
 
@@ -96,15 +96,25 @@ install 只追加、modify 只修改选中入站，保留其它入站和顶层�
 - `view` / `config` 显式把凭据和 Surge、Mihomo、URI 写到 **stdout**；非终端 install/modify 不自动输出明文凭据，错误不包含凭据。Surge 特殊值引用并转义双引号/反斜杠；Mihomo 为单行 JSON（合法 YAML）；URI 用户信息按 RFC3986 百分号编码（含 `/ @ : # %` 和空格），IPv6 使用方括号。复杂 TLS 不猜验证策略，不输出错误的 insecure 链接。
 - 可打开 `/dev/tty` 且未传 `--yes` 才交互，所有提示读 tty（包括包装脚本 stdin 为 `/dev/null` 的情况）。无 tty 或 `--yes` 时绝不等待输入；缺少必需确认参数直接非 0。成功返回 0，失败非 0。
 - `capabilities` 输出一行 JSON：`manage_api:1`、版本、布局、协议、动作和 `install_flags`（含 `--name`、`--sha256`、`--yes`）；供 GUKO 先探测再调用。它不要求 root，不读取本机配置，也不输出其它内容。
-- 包装入口可在验证下载件后设置 `KAT_MANAGE_SOURCE_SHA256`：临时 kat 会独立重算自身摘要，和显式 `--sha256` 同时存在时必须一致；安装时用作来源 pin。直接首次命令行自安装须给 `--sha256`，交互菜单会显示自身摘要并请求确认。
+- 包装入口可在验证下载件后设置 `KAT_MANAGE_SOURCE_SHA256`：kat 会独立重算自身摘要。**只有自安装当前二进制**（install 不带 `--binary`）时，它和显式 `--sha256` 同时存在必须一致，并用作自安装 pin；update 或 install 显式 `--binary` 的 `--sha256` 只校验候选，与当前执行件的来源 pin 独立，不能混用。直接首次命令行自安装须给 `--sha256`，交互菜单会显示自身摘要并请求确认。
 
 ### 更新、接管与迁移安全
 
 Python Manager v0.2.0 写出的统一布局不需要迁移，原单元正文、`KatManagerSHA256`、按名字的 TLS/SNI/Adopted 和 `Kat-Cert-Files-SHA256` 注释、权限及内核记录继续使用。受管路径检查属主、权限、可信父目录和符号链接；秘密输入检查打开的文件对象，拒绝替换竞态。现代 TLS 的 Certbot live/archive 链接需同时通过原路径、解析目标的父目录和私钥权限检查。systemd 同时核验单元来源、FragmentPath、DropInPaths 和 NeedDaemonReload；不接管手写单元。
 
-`update` 从 `shui1iao/Kat-Server` Release 下载 `kat-<版本>-linux-amd64` 与同源 `.sha256`，严格核对文件名/摘要/报告版本；`--sha256` 可另外带外 pin。也支持 `--binary FILE --sha256 HEX`。候选通过新旧内核完整配置检查后，原子替换内核、刷新记录和单元摘要，只重启正在运行的 `kat.service` 一次；启动必须稳定 active 且 PID 不变，失败自动恢复旧二进制、原单元/记录字节和服务状态。停止的服务不自动启动。新布局不能降到 0.8.4 以下。
+`update` 从 `shui1iao/Kat-Server` Release 下载 `kat-<版本>-linux-amd64` 与同源 `.sha256`，严格核对文件名/摘要/报告版本；`--sha256` 可另外带外 pin。也支持 `--binary FILE --sha256 HEX`。候选通过新旧内核完整配置检查后，原子替换内核、刷新记录和单元摘要，只重启正在运行的 `kat.service` 一次；启动必须稳定 active 且 PID 不变，失败自动恢复旧二进制、原单元/记录字节和服务状态。停止的服务不自动启动。新布局不能降到 0.8.4 以下。回滚逐步检查 daemon-reload、enable/disable、restart/stop，并回读最终 enabled/active；命令失败或实际状态与原状态不一致会明确报告「回滚不完整」及期望/实际状态，返回非 0，即使进程已恢复 active 也不假称完整成功。
 
 旧「一协议一个 `kat-<name>.service`」布局仍只读，修改类命令提示先 migrate。迁移会严格校验全部候选单元/配置、名字、摘要和 TLS 标记；`limits` 按字段取并集，同字段显式值不同或其它顶层块不同均整体拒绝，不猜优先级。`--dry-run` 只输出打码预览、零写入。实际迁移先备份至 `/var/lib/kat-manager/migrate-backup-<UTC>/`（0700，文件0600），再建立统一布局、停止旧单元、启动新服务，确认新 PID 的全部 TCP 与 SS UDP 监听后才删除旧 unit/JSON；失败完整恢复原文件和 enabled/active 状态，备份保留。无法停用新服务或恢复不完整会明确报错，不假称成功。
+
+#### 旧布局的正确升级顺序
+
+**不要在旧布局下先运行 0.9.0 的 `kat manage update`**：旧 `kat-*.service` 仍引用共享内核时，这个动作会被拒绝。先确认内核记录与二进制摘要完整一致，再按已安装内核版本选择路径：
+
+- **已是 0.8.4 或更高**：用下载并核对摘要的 **0.9.0 临时 kat** 先执行 `manage migrate --dry-run`，再 `manage migrate --yes`；成功后才 `manage update --version 0.9.0 --yes`（也可指定 `--binary FILE --sha256 HEX`）。迁移不会替换已安装的内核，因此不能直接调用旧 0.8.4 的 `/usr/local/bin/kat manage`；`bash kat.sh migrate ...` / `bash kat.sh update ...` 的新薄包装会用临时 0.9.0 执行相应动作。迁移成功后仍需用临时 kat/包装入口执行 update，直到安装的内核已是 0.9.0。
+- **低于 0.8.4**：0.9.0 的 migrate 会拒绝，新 manage 不能独力跨过此门槛。对仍被旧工具识别、配置/证书/摘要检查均通过的受管旧布局，先临时使用 **Kat-Manager v0.1.4（commit `98799aa`）原三个文件**及其 `python3`/`openssl` 依赖，运行 `python3 kat_manager.py update --version 0.8.4`，或 `update --binary /可信路径/kat-0.8.4-linux-amd64 --sha256 <核对后的摘要>`。旧工具更新各 `kat-*.service` 的摘要、逐个重启原运行单元，失败回退；升至 0.8.4 后再按上一条迁移、更新至 0.9.0，后续管理无需 Python。**不要改用最新薄包装去完成这一步**，它已不再执行旧 Python update。
+- 旧工具不识别的手写/附加单元、丢失记录、配置不兼容或摘要冲突不在上述自动路径内；停止并人工处理，不能直接覆盖内核或伪造摘要记录来绕过校验。
+
+依据：新入口的旧布局动作守卫、migrate 的 ≥0.8.4 检查；旧 v0.1.4 `do_update` / `preflight` / `swap_units` / `exchange` 原本就更新旧布局而非统一单元。回归覆盖先 update 被拒绝、低版本迁移零改动拒绝，以及 0.8.4 先 migrate 后 update；一次性容器另外实测了 v0.8.3 → 旧 Python update 至 0.8.4 → 临时 0.9.0 migrate → update 的完整路径。这不是对任意更旧版本或手改配置的无条件兼容承诺。
 
 `--offline --root DIR` 仅用于可信且已存在的非 `/` 隔离目录，**不是 dry-run**，不操作宿主服务或 journal，不能作为真实运行证明。测试 systemctl/journalctl 替身和故障注入只在隔离 root 中生效。可配置的镜像环境变量为 `KAT_RELEASE_BASE_URL`、`KAT_RELEASE_LATEST_URL` 和 `KAT_PUBLIC_IP_URL`，仍须完整校验。
 

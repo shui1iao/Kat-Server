@@ -76,11 +76,9 @@ func (m *manager) close() {
 }
 
 // sourceSHA authenticates a wrapper's temporary executable without turning
-// read-only actions into kernel-edit actions. Only install consumes this pin.
+// read-only actions into kernel-edit actions. Only self-install consumes this
+// pin; an explicit install/update candidate has a separate identity.
 func (m *manager) sourceSHA() {
-	if m.self == binPath {
-		return
-	}
 	digest := os.Getenv("KAT_MANAGE_SOURCE_SHA256")
 	if digest == "" {
 		return
@@ -88,10 +86,10 @@ func (m *manager) sourceSHA() {
 	if !hexRE.MatchString(digest) || fileHash(m.self) != digest {
 		fail("当前可执行文件与来源 SHA256 不符；已拒绝操作")
 	}
-	if m.a.SHA256 != "" && m.a.SHA256 != digest {
-		fail("--sha256 与来源摘要不一致；已拒绝操作")
-	}
-	if m.a.Action == "install" {
+	if m.a.Action == "install" && m.a.Binary == "" {
+		if m.a.SHA256 != "" && m.a.SHA256 != digest {
+			fail("--sha256 与来源摘要不一致；已拒绝操作")
+		}
 		m.a.SHA256 = digest
 	}
 }
@@ -124,15 +122,19 @@ func (m *manager) ctl(check bool, args ...string) bool {
 	return e == nil
 }
 func (m *manager) query(args ...string) string {
+	value, _ := m.queryResult(args...)
+	return value
+}
+func (m *manager) queryResult(args ...string) (string, error) {
 	prog := "systemctl"
 	if m.a.Offline {
 		if m.stub == "" {
-			return ""
+			return "", nil
 		}
 		prog = m.stub
 	}
-	b, _ := runCommand(30*time.Second, prog, args, nil, nil)
-	return strings.TrimSpace(string(b))
+	b, e := runCommand(30*time.Second, prog, args, nil, nil)
+	return strings.TrimSpace(string(b)), e
 }
 func (m *manager) effective(n string, expected bool) {
 	if m.a.Offline {
@@ -190,23 +192,53 @@ func (m *manager) unitState(n string) unitState {
 	return unitState{m.query("is-enabled", n), m.query("is-active", n)}
 }
 func (m *manager) restore(n string, s unitState, restart bool) bool {
-	e := attempt(func() {
-		m.ctl(false, "daemon-reload")
-		if s.Enabled == "enabled" || s.Enabled == "" {
-			m.ctl(false, "enable", n)
-		} else if s.Enabled == "disabled" {
-			m.ctl(false, "disable", n)
+	// Continue best-effort recovery even if an earlier step fails, but never
+	// report success from only the running state or a command's exit status.
+	problems := []string{}
+	step := func(args ...string) {
+		if !m.ctl(false, args...) {
+			problems = append(problems, args[0])
 		}
-		if s.Active == "active" || s.Active == "" {
-			if restart || m.query("is-active", n) != "active" {
-				m.ctl(false, "restart", n)
+	}
+	step("daemon-reload")
+	if s.Enabled == "enabled" || s.Enabled == "" {
+		step("enable", n)
+	} else if s.Enabled == "disabled" {
+		step("disable", n)
+	}
+	if s.Active == "active" || s.Active == "" {
+		if restart || m.query("is-active", n) != "active" {
+			step("restart", n)
+		}
+		if !m.waitActive(n) {
+			problems = append(problems, "等待 active")
+		}
+	} else {
+		step("stop", n)
+	}
+	enabled, enabledErr := m.queryResult("is-enabled", n)
+	active, activeErr := m.queryResult("is-active", n)
+	actual := unitState{enabled, active}
+	// systemctl uses nonzero status for valid disabled/inactive/failed states.
+	if enabledErr != nil && !(enabled == "disabled" && exitCode(enabledErr) == 1) || activeErr != nil && !((active == "inactive" || active == "failed") && exitCode(activeErr) == 3) {
+		problems = append(problems, "回读最终状态失败")
+	}
+	// Empty snapshots exist only in offline mode without a systemctl stub.
+	simulated := m.a.Offline && m.stub == "" && s == (unitState{}) && actual == (unitState{})
+	if !simulated && (s.Enabled == "" || s.Active == "" || actual != s) {
+		problems = append(problems, "最终状态与原状态不一致或无法确认")
+	}
+	if len(problems) > 0 {
+		state := func(s string) string {
+			if has([]string{"enabled", "disabled", "active", "inactive", "failed", "activating", "deactivating", "static", "masked", "not-found"}, s) {
+				return s
 			}
-			require(m.waitActive(n))
-		} else {
-			require(m.ctl(false, "stop", n))
+			return "未知"
 		}
-	})
-	return e == nil
+		fmt.Fprintf(m.err, "回滚不完整：%s；期望 enabled=%s active=%s，实际 enabled=%s active=%s；失败步骤：%s\n", n, state(s.Enabled), state(s.Active), state(actual.Enabled), state(actual.Active), strings.Join(problems, "、"))
+		return false
+	}
+	return true
 }
 func (m *manager) managedUnit(legacyConfig bool) (string, string) {
 	paths := []string{}

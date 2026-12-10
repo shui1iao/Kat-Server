@@ -284,9 +284,13 @@ func (m *manager) migrate() {
 			for _, s := range saved {
 				atomicWrite(s.Path, s.Value, s.Mode)
 			}
+			restored := true
 			for _, n := range names {
-				require(m.restore("kat-"+n+".service", states[n], false))
+				if !m.restore("kat-"+n+".service", states[n], false) {
+					restored = false
+				}
 			}
+			require(restored)
 		})
 		if back != nil {
 			fail("迁移失败；回滚不完整，请人工检查；备份 " + m.shown(backup))
